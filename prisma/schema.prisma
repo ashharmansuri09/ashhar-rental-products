@@ -1,0 +1,56 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+model RentalBooking {
+  id               String    @id @default(cuid())
+  shop             String
+  shopifyOrderId   String
+  orderName        String
+  customerId       String?
+  customerEmail    String?
+  productId        String
+  productTitle     String
+  startDate        DateTime
+  endDate          DateTime
+  rentalDays       Int
+  dailyRate        Float     @default(0)
+  depositAmount    Float     @default(0)
+  lateFeeAmount    Float     @default(0)
+  refundedAmount   Float     @default(0)
+  status           String    @default("CONFIRMED") // CONFIRMED | EXTENDED | PICKUP_SCHEDULED | OVERDUE | RETURNED_OK | CANCELLED
+  conditionStatus  String    @default("PENDING_RETURN") // PENDING_RETURN | RETURNED_OK | DAMAGED_HOLD
+  actualReturnedAt DateTime?
+  pickupDate       DateTime?
+  pickupNotes      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([shop, productId, status])
+  @@index([shop, shopifyOrderId])
+}
