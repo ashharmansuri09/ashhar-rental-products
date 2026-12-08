@@ -3,7 +3,7 @@ import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
 // Replace with your active tunnel URL during dev, or your Vercel URL in production
-const APP_API_URL = "https://searched-visits-guided-baker.trycloudflare.com/api/rental/customer-action";
+const APP_API_URL = "https://ashhar-rental-products.vercel.app/api/rental/customer-action";
 
 export default async () => {
   render(<RentalManagerBlock />, document.body);

@@ -1,7 +1,7 @@
 # Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
 
 client_id = "1cf0c17555e9820d1561fa24ab11d6d8"
-application_url = "https://example.com"
+application_url = "https://ashhar-rental-products.vercel.app"
 embedded = true
 name = "ashhar-rental-engine"
 
@@ -29,12 +29,12 @@ api_version = "2026-01"
   topics = [ "orders/cancelled" ]
 
 [app_proxy]
-url = "https://example.com/apps/rental"
+url = "https://ashhar-rental-products.vercel.app/apps/rental"
 subpath = "rental"
 prefix = "apps"
 
 [auth]
-redirect_urls = [ "https://example.com/api/auth" ]
+redirect_urls = [ "https://ashhar-rental-products.vercel.app/api/auth" ]
 
 [build]
 automatically_update_urls_on_dev = true
