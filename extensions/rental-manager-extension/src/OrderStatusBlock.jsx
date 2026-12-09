@@ -28,13 +28,20 @@ function RentalOrderManager() {
     fetch(`${APP_API_URL}?orderId=${encodeURIComponent(orderId)}`)
       .then((res) => res.json())
       .then((data) => {
-        if (data.booking) setBooking(data.booking);
+        if (data.error) {
+          setFeedback({ tone: "critical", text: data.error });
+        } else if (data.booking) {
+          setBooking(data.booking);
+        }
       })
-      .catch((err) => console.error("Failed to fetch booking:", err))
+      .catch((err) =>
+        setFeedback({ tone: "critical", text: `API Error: ${err.message}` })
+      )
       .finally(() => setLoading(false));
   }, [orderId]);
 
-  if (loading || !booking) return null;
+  if (loading) return null;
+  if (!booking && !feedback) return null;
 
   const formatDateTime = (iso) =>
     new Date(iso).toLocaleString("en-US", {
@@ -96,22 +103,33 @@ function RentalOrderManager() {
     }
   };
 
+  if (!booking) {
+    return (
+      <s-section heading="Equipment Rental & Security Deposit Status">
+        <s-banner tone="critical">{feedback.text}</s-banner>
+      </s-section>
+    );
+  }
+
   const isReturned = booking.status === "RETURNED_OK";
   const isOverdueNow = !isReturned && new Date() > new Date(booking.endDate);
   const dailyRate = Number(booking.dailyRate || 0);
   const remainingDeposit = Math.max(
     0,
-    Number(booking.depositAmount || 0) - Number(booking.lateFeeDeducted || 0)
+    Number(booking.depositAmount || 0) - Number(booking.lateFeeAmount || 0)
   );
 
   return (
-    <s-section heading="Rental & Security Deposit Manager">
+    <s-section heading="Equipment Rental & Security Deposit Status">
       <s-stack direction="block" gap="base">
         {isReturned ? (
-          <s-banner tone="success" heading="RETURNED & VERIFIED — Security Deposit Refunded">
+          <s-banner
+            tone="success"
+            heading="RETURNED & VERIFIED — Security Deposit Refunded"
+          >
             Item passed inspection. Refund issued: $
-            {Number(booking.refundedAmount ?? remainingDeposit).toFixed(2)} (Total deductions: $
-            {Number(booking.lateFeeDeducted || 0).toFixed(2)}).
+            {Number(booking.refundedAmount ?? remainingDeposit).toFixed(2)} (Total
+            deductions: ${Number(booking.lateFeeAmount || 0).toFixed(2)}).
           </s-banner>
         ) : (
           <s-banner
@@ -122,8 +140,8 @@ function RentalOrderManager() {
                 : `Active Rental — Status: ${booking.status}`
             }
           >
-            Return Deadline: {formatDateTime(booking.endDate)} · Remaining Refundable Deposit: $
-            {remainingDeposit.toFixed(2)}
+            Return Deadline: {formatDateTime(booking.endDate)} · Remaining
+            Refundable Deposit: ${remainingDeposit.toFixed(2)}
           </s-banner>
         )}
 
@@ -147,7 +165,7 @@ function RentalOrderManager() {
         {!isReturned && (
           <s-stack direction="block" gap="base">
             <s-select
-              label="Select Extension Duration (1 to 5 Days)"
+              label="Extend Active Rental (1 to 5 Days)"
               value={extraDays}
               onChange={(e) => {
                 setExtraDays(e.target.value);
@@ -156,23 +174,32 @@ function RentalOrderManager() {
             >
               {[1, 2, 3, 4, 5].map((day) => (
                 <s-option key={day} value={String(day)}>
-                  Extend by {day} Day{day > 1 ? "s" : ""} (+${(day * dailyRate).toFixed(2)})
+                  Extend by {day} Day{day > 1 ? "s" : ""} (+$
+                  {(day * dailyRate).toFixed(2)})
                 </s-option>
               ))}
             </s-select>
 
             {!confirmPreview ? (
               <s-stack direction="inline" gap="base">
-                <s-button variant="primary" disabled={submitting} onClick={handlePreview}>
-                  {submitting ? "Checking Availability..." : "Review Extension & Charges"}
+                <s-button
+                  variant="primary"
+                  disabled={submitting}
+                  onClick={handlePreview}
+                >
+                  {submitting
+                    ? "Checking Availability..."
+                    : "Review Extension & Charges"}
                 </s-button>
 
                 <s-button
                   variant="secondary"
-                  disabled={submitting || booking.status === "RETURN_REQUESTED"}
+                  disabled={
+                    submitting || booking.status === "PICKUP_SCHEDULED"
+                  }
                   onClick={() => handleConfirmAction("SCHEDULE_RETURN")}
                 >
-                  {booking.status === "RETURN_REQUESTED"
+                  {booking.status === "PICKUP_SCHEDULED"
                     ? "Return Pickup Scheduled"
                     : "Schedule Return Pickup"}
                 </s-button>
@@ -184,7 +211,7 @@ function RentalOrderManager() {
               >
                 <s-stack direction="block" gap="tight">
                   <s-text>
-                    • Extension Charge ({confirmPreview.addDays} day
+                    • Extension Fee ({confirmPreview.addDays} day
                     {confirmPreview.addDays > 1 ? "s" : ""}): $
                     {confirmPreview.extensionFee.toFixed(2)}
                   </s-text>
@@ -196,23 +223,31 @@ function RentalOrderManager() {
                     </s-text>
                   )}
                   <s-text>
-                    • <strong>Total Additional Payable: ${confirmPreview.totalCharge.toFixed(2)}</strong>
+                    •{" "}
+                    <strong>
+                      Total Payable: ${confirmPreview.totalCharge.toFixed(2)}
+                    </strong>
                   </s-text>
                   <s-text>
-                    • New Return Deadline: {formatDateTime(confirmPreview.proposedEndIso)}
+                    • New Return Deadline:{" "}
+                    {formatDateTime(confirmPreview.proposedEndIso)}
                   </s-text>
                   <s-text>
                     • <strong>Security Deposit Impact:</strong> Held Deposit is $
-                    {confirmPreview.remainingDeposit.toFixed(2)}. If deducted from deposit, $
-                    {confirmPreview.totalCharge.toFixed(2)} will be deducted and $
-                    {confirmPreview.depositAfterDeduction.toFixed(2)} will remain refundable.
+                    {confirmPreview.remainingDeposit.toFixed(2)}. If deducted
+                    from deposit, ${confirmPreview.totalCharge.toFixed(2)} will
+                    be deducted and $
+                    {confirmPreview.depositAfterDeduction.toFixed(2)} will
+                    remain refundable.
                   </s-text>
 
                   <s-stack direction="inline" gap="base">
                     <s-button
                       variant="primary"
                       disabled={submitting}
-                      onClick={() => handleConfirmAction("EXTEND_VIA_CHECKOUT")}
+                      onClick={() =>
+                        handleConfirmAction("EXTEND_VIA_CHECKOUT")
+                      }
                     >
                       Pay ${confirmPreview.totalCharge.toFixed(2)} via Checkout
                     </s-button>
@@ -221,7 +256,9 @@ function RentalOrderManager() {
                       <s-button
                         variant="secondary"
                         disabled={submitting}
-                        onClick={() => handleConfirmAction("EXTEND_VIA_DEPOSIT")}
+                        onClick={() =>
+                          handleConfirmAction("EXTEND_VIA_DEPOSIT")
+                        }
                       >
                         Confirm & Deduct from Deposit
                       </s-button>
