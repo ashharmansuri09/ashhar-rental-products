@@ -50,19 +50,41 @@ function calculateExtensionBreakdown(booking, requestedDays) {
 }
 
 export async function loader({ request }) {
-  const url = new URL(request.url);
-  const orderId = url.searchParams.get("orderId")?.replace("gid://shopify/Order/", "");
-
-  if (!orderId) {
-    return Response.json({ error: "Missing orderId" }, { status: 400, headers: CORS_HEADERS });
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
 
-  const booking = await prisma.rentalBooking.findFirst({
-    where: { orderId },
-    orderBy: { createdAt: "desc" },
-  });
+  try {
+    const url = new URL(request.url);
+    const orderId = url.searchParams
+      .get("orderId")
+      ?.replace("gid://shopify/Order/", "");
 
-  return Response.json({ booking: booking || null }, { headers: CORS_HEADERS });
+    if (!orderId) {
+      return Response.json(
+        { error: "Missing orderId" },
+        { status: 400, headers: CORS_HEADERS }
+      );
+    }
+
+    // Match your exact model name in prisma/schema.prisma (e.g., prisma.rentalBooking or prisma.booking)
+    const booking = await prisma.rentalBooking.findFirst({
+      where: {
+        OR: [
+          { orderId: orderId },
+          { orderId: `gid://shopify/Order/${orderId}` },
+        ],
+      },
+    });
+
+    return Response.json({ booking: booking || null }, { headers: CORS_HEADERS });
+  } catch (err) {
+    console.error("Customer action loader error:", err);
+    return Response.json(
+      { error: err.message || "Server error" },
+      { status: 500, headers: CORS_HEADERS }
+    );
+  }
 }
 
 export async function action({ request }) {

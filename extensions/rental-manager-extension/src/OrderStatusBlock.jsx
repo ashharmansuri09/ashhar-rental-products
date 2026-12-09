@@ -1,225 +1,245 @@
-import "@shopify/ui-extensions/preact";
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
-// Replace with your active tunnel URL during dev, or your Vercel URL in production
-const APP_API_URL = "https://ashhar-rental-products.vercel.app/api/rental/customer-action";
+const APP_API_URL =
+  "https://ashhar-rental-products.vercel.app/api/rental/customer-action";
 
 export default async () => {
-  render(<RentalManagerBlock />, document.body);
+  render(<RentalOrderManager />, document.body);
 };
 
-function RentalManagerBlock() {
-  const [orderInfo, setOrderInfo] = useState({
-    id: shopify.order?.value?.id || "",
-    name: shopify.order?.value?.name || "",
-  });
-  const [bookings, setBookings] = useState([]);
+function RentalOrderManager() {
+  const [booking, setBooking] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [fetchError, setFetchError] = useState("");
-  const [actionLoading, setActionLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [extraDays, setExtraDays] = useState("1");
+  const [confirmPreview, setConfirmPreview] = useState(null);
+  const [invoiceUrl, setInvoiceUrl] = useState(null);
   const [feedback, setFeedback] = useState(null);
-  const [pickupDates, setPickupDates] = useState({});
 
-  // Subscribe to Preact signal updates when shopify.order hydrates
-  useEffect(() => {
-    if (shopify.order?.value) {
-      setOrderInfo({
-        id: shopify.order.value.id || "",
-        name: shopify.order.value.name || "",
-      });
-    }
-    const unsubscribe = shopify.order?.subscribe?.((val) => {
-      if (val) {
-        setOrderInfo({ id: val.id || "", name: val.name || "" });
-      }
-    });
-    return () => unsubscribe?.();
-  }, []);
+  const orderId = shopify.order?.value?.id;
 
   useEffect(() => {
-    if (!orderInfo.id && !orderInfo.name) {
+    if (!orderId) {
+      setLoading(false);
       return;
     }
 
-    async function fetchBookings() {
-      setLoading(true);
-      setFetchError("");
-      try {
-        const token = await shopify.sessionToken.get();
-        const params = new URLSearchParams();
-        if (orderInfo.id) params.set("orderId", orderInfo.id);
-        if (orderInfo.name) params.set("orderName", orderInfo.name);
+    fetch(`${APP_API_URL}?orderId=${encodeURIComponent(orderId)}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.booking) setBooking(data.booking);
+      })
+      .catch((err) => console.error("Failed to fetch booking:", err))
+      .finally(() => setLoading(false));
+  }, [orderId]);
 
-        const res = await fetch(`${APP_API_URL}?${params.toString()}`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
+  if (loading || !booking) return null;
 
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
+  const formatDateTime = (iso) =>
+    new Date(iso).toLocaleString("en-US", {
+      month: "short",
+      day: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
 
-        const data = await res.json();
-        setBookings(data.bookings || []);
-      } catch (err) {
-        console.error("Failed to fetch rental details:", err);
-        setFetchError(err.message || "Network or CORS error");
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    fetchBookings();
-  }, [orderInfo.id, orderInfo.name]);
-
-  if (loading) {
-    return null;
-  }
-
-  if (bookings.length === 0) {
-    return (
-      <s-section heading="Equipment Rental & Security Deposit Status">
-        <s-banner tone={fetchError ? "critical" : "info"}>
-          <s-text>
-            {fetchError
-              ? `API Connection Error (${APP_API_URL}): ${fetchError}`
-              : `No active rental items found for ${orderInfo.name || "this order"}.`}
-          </s-text>
-        </s-banner>
-      </s-section>
-    );
-  }
-
-  async function handleAction(bookingId, actionType) {
-    setActionLoading(true);
+  const handlePreview = async () => {
+    setSubmitting(true);
     setFeedback(null);
-
+    setInvoiceUrl(null);
     try {
-      const token = await shopify.sessionToken.get();
       const res = await fetch(APP_API_URL, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          bookingId,
-          actionType,
-          pickupDate: pickupDates[bookingId] || "",
+          orderId,
+          actionType: "PREVIEW_EXTENSION",
+          extraDays: Number(extraDays),
         }),
       });
-
       const data = await res.json();
-      if (data.success && data.booking) {
-        setBookings((prev) =>
-          prev.map((b) => (b.id === bookingId ? data.booking : b))
-        );
-        setFeedback({ tone: "success", text: data.message });
-      } else {
-        setFeedback({ tone: "critical", text: data.message || "Action failed." });
-      }
+      if (!res.ok) throw new Error(data.error || "Unable to calculate extension.");
+      setConfirmPreview(data.breakdown);
     } catch (err) {
-      setFeedback({ tone: "critical", text: "Network error contacting rental service." });
+      setFeedback({ tone: "critical", text: err.message });
     } finally {
-      setActionLoading(false);
+      setSubmitting(false);
     }
-  }
+  };
+
+  const handleConfirmAction = async (actionType) => {
+    setSubmitting(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(APP_API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId,
+          actionType,
+          extraDays: Number(extraDays),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Action failed.");
+
+      if (data.booking) setBooking(data.booking);
+      if (data.invoiceUrl) setInvoiceUrl(data.invoiceUrl);
+      setConfirmPreview(null);
+      setFeedback({ tone: "success", text: data.message });
+    } catch (err) {
+      setFeedback({ tone: "critical", text: err.message });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const isReturned = booking.status === "RETURNED_OK";
+  const isOverdueNow = !isReturned && new Date() > new Date(booking.endDate);
+  const dailyRate = Number(booking.dailyRate || 0);
+  const remainingDeposit = Math.max(
+    0,
+    Number(booking.depositAmount || 0) - Number(booking.lateFeeDeducted || 0)
+  );
 
   return (
-    <s-section heading="Equipment Rental & Security Deposit Status">
+    <s-section heading="Rental & Security Deposit Manager">
       <s-stack direction="block" gap="base">
-        {feedback && (
-          <s-banner tone={feedback.tone}>
-            <s-text>{feedback.text}</s-text>
+        {isReturned ? (
+          <s-banner tone="success" heading="RETURNED & VERIFIED — Security Deposit Refunded">
+            Item passed inspection. Refund issued: $
+            {Number(booking.refundedAmount ?? remainingDeposit).toFixed(2)} (Total deductions: $
+            {Number(booking.lateFeeDeducted || 0).toFixed(2)}).
+          </s-banner>
+        ) : (
+          <s-banner
+            tone={isOverdueNow ? "critical" : "warning"}
+            heading={
+              isOverdueNow
+                ? "OVERDUE RENTAL — Immediate Return or Extension Required"
+                : `Active Rental — Status: ${booking.status}`
+            }
+          >
+            Return Deadline: {formatDateTime(booking.endDate)} · Remaining Refundable Deposit: $
+            {remainingDeposit.toFixed(2)}
           </s-banner>
         )}
 
-        {bookings.map((booking) => {
-          const startStr = new Date(booking.startDate).toISOString().split("T")[0];
-          const endStr = new Date(booking.endDate).toISOString().split("T")[0];
-          const isReturned = booking.status === "RETURNED_OK";
+        <s-text>
+          <strong>Item:</strong> {booking.productTitle} ({booking.rentalDays} Day
+          {booking.rentalDays > 1 ? "s" : ""})
+        </s-text>
+        <s-text>
+          <strong>Rental Window:</strong> {formatDateTime(booking.startDate)} →{" "}
+          {formatDateTime(booking.endDate)}
+        </s-text>
 
-          return (
-            <s-box key={booking.id} padding="base" borderWidth="base" borderRadius="base">
-              <s-stack direction="block" gap="small">
-                <s-stack direction="inline" gap="small" alignItems="center">
-                  <s-text type="strong">{booking.productTitle}</s-text>
-                  <s-badge tone={isReturned ? "success" : "info"}>
-                    {isReturned ? "RETURNED & VERIFIED" : booking.status}
-                  </s-badge>
-                </s-stack>
+        {feedback && <s-banner tone={feedback.tone}>{feedback.text}</s-banner>}
 
-                <s-text>
-                  Rental Period: {startStr} to {endStr} ({booking.rentalDays} Days)
-                </s-text>
+        {invoiceUrl && (
+          <s-button variant="primary" href={invoiceUrl} target="_blank">
+            Complete Payment on Shopify Checkout
+          </s-button>
+        )}
 
-                {isReturned ? (
-                  <s-banner tone="success">
-                    <s-stack direction="block" gap="small">
-                      <s-text type="strong">
-                        Security Deposit Refunded: ${Number(booking.refundedAmount || 0).toFixed(2)}
-                      </s-text>
-                      {Number(booking.lateFeeAmount || 0) > 0 && (
-                        <s-text>
-                          Late Return Fee Deducted: ${Number(booking.lateFeeAmount).toFixed(2)}
-                        </s-text>
-                      )}
-                      <s-text>
-                        Checked in on{" "}
-                        {booking.actualReturnedAt
-                          ? new Date(booking.actualReturnedAt).toISOString().split("T")[0]
-                          : "today"}
-                        . Funds return to your original payment method within 3–5 business days.
-                      </s-text>
-                    </s-stack>
-                  </s-banner>
-                ) : (
-                  <>
-                    {booking.pickupDate && (
-                      <s-text type="strong">
-                        Scheduled Return Pickup:{" "}
-                        {new Date(booking.pickupDate).toISOString().split("T")[0]}
-                      </s-text>
-                    )}
+        {!isReturned && (
+          <s-stack direction="block" gap="base">
+            <s-select
+              label="Select Extension Duration (1 to 5 Days)"
+              value={extraDays}
+              onChange={(e) => {
+                setExtraDays(e.target.value);
+                setConfirmPreview(null);
+              }}
+            >
+              {[1, 2, 3, 4, 5].map((day) => (
+                <s-option key={day} value={String(day)}>
+                  Extend by {day} Day{day > 1 ? "s" : ""} (+${(day * dailyRate).toFixed(2)})
+                </s-option>
+              ))}
+            </s-select>
 
-                    <s-divider />
+            {!confirmPreview ? (
+              <s-stack direction="inline" gap="base">
+                <s-button variant="primary" disabled={submitting} onClick={handlePreview}>
+                  {submitting ? "Checking Availability..." : "Review Extension & Charges"}
+                </s-button>
 
+                <s-button
+                  variant="secondary"
+                  disabled={submitting || booking.status === "RETURN_REQUESTED"}
+                  onClick={() => handleConfirmAction("SCHEDULE_RETURN")}
+                >
+                  {booking.status === "RETURN_REQUESTED"
+                    ? "Return Pickup Scheduled"
+                    : "Schedule Return Pickup"}
+                </s-button>
+              </s-stack>
+            ) : (
+              <s-banner
+                tone={confirmPreview.isOverdue ? "critical" : "info"}
+                heading="Confirm Rental Extension & Payment Breakdown"
+              >
+                <s-stack direction="block" gap="tight">
+                  <s-text>
+                    • Extension Charge ({confirmPreview.addDays} day
+                    {confirmPreview.addDays > 1 ? "s" : ""}): $
+                    {confirmPreview.extensionFee.toFixed(2)}
+                  </s-text>
+                  {confirmPreview.isOverdue && (
+                    <s-text>
+                      • Overdue Late Fee ({confirmPreview.overdueDays} overdue day
+                      {confirmPreview.overdueDays > 1 ? "s" : ""}): $
+                      {confirmPreview.overdueFee.toFixed(2)}
+                    </s-text>
+                  )}
+                  <s-text>
+                    • <strong>Total Additional Payable: ${confirmPreview.totalCharge.toFixed(2)}</strong>
+                  </s-text>
+                  <s-text>
+                    • New Return Deadline: {formatDateTime(confirmPreview.proposedEndIso)}
+                  </s-text>
+                  <s-text>
+                    • <strong>Security Deposit Impact:</strong> Held Deposit is $
+                    {confirmPreview.remainingDeposit.toFixed(2)}. If deducted from deposit, $
+                    {confirmPreview.totalCharge.toFixed(2)} will be deducted and $
+                    {confirmPreview.depositAfterDeduction.toFixed(2)} will remain refundable.
+                  </s-text>
+
+                  <s-stack direction="inline" gap="base">
                     <s-button
-                      variant="secondary"
-                      disabled={actionLoading}
-                      onClick={() => handleAction(booking.id, "EXTEND_2_DAYS")}
+                      variant="primary"
+                      disabled={submitting}
+                      onClick={() => handleConfirmAction("EXTEND_VIA_CHECKOUT")}
                     >
-                      Extend Rental by 2 Days
+                      Pay ${confirmPreview.totalCharge.toFixed(2)} via Checkout
                     </s-button>
 
-                    <s-stack direction="inline" gap="small" alignItems="end">
-                      <s-text-field
-                        label="Return Pickup Date (YYYY-MM-DD)"
-                        placeholder={endStr}
-                        value={pickupDates[booking.id] || ""}
-                        onInput={(e) =>
-                          setPickupDates((prev) => ({
-                            ...prev,
-                            [booking.id]: e.target.value,
-                          }))
-                        }
-                      />
+                    {confirmPreview.canCoverFromDeposit && (
                       <s-button
-                        variant="primary"
-                        disabled={actionLoading}
-                        onClick={() => handleAction(booking.id, "SCHEDULE_PICKUP")}
+                        variant="secondary"
+                        disabled={submitting}
+                        onClick={() => handleConfirmAction("EXTEND_VIA_DEPOSIT")}
                       >
-                        Schedule Return Pickup
+                        Confirm & Deduct from Deposit
                       </s-button>
-                    </s-stack>
-                  </>
-                )}
-              </s-stack>
-            </s-box>
-          );
-        })}
+                    )}
+
+                    <s-button
+                      variant="plain"
+                      disabled={submitting}
+                      onClick={() => setConfirmPreview(null)}
+                    >
+                      Cancel
+                    </s-button>
+                  </s-stack>
+                </s-stack>
+              </s-banner>
+            )}
+          </s-stack>
+        )}
       </s-stack>
     </s-section>
   );

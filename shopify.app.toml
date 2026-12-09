@@ -1,40 +1,49 @@
 # Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
 
 client_id = "1cf0c17555e9820d1561fa24ab11d6d8"
+name = "ashhar-rental-engine"
 application_url = "https://ashhar-rental-products.vercel.app"
 embedded = true
-name = "ashhar-rental-engine"
 
-[access_scopes]
-# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
-scopes = "read_products,read_orders,write_orders,read_customers,write_app_proxy"
+[build]
+automatically_update_urls_on_dev = true
 
 [webhooks]
 api_version = "2026-01"
 
-[[webhooks.subscriptions]]
-  uri = "/webhooks/app/uninstalled"
+  [[webhooks.subscriptions]]
+  uri = "https://ashhar-rental-products.vercel.app/webhooks/app/uninstalled"
   topics = [ "app/uninstalled" ]
 
   [[webhooks.subscriptions]]
-  uri = "/webhooks/app/scopes_update"
-  topics = [ "app/scopes_update" ]
-
-  [[webhooks.subscriptions]]
-  uri = "/webhooks/orders/create"
+  uri = "https://ashhar-rental-products.vercel.app/webhooks/orders/create"
   topics = [ "orders/create" ]
 
   [[webhooks.subscriptions]]
-  uri = "/webhooks/orders/cancelled"
+  uri = "https://ashhar-rental-products.vercel.app/webhooks/app/scopes_update"
+  topics = [ "app/scopes_update" ]
+
+  [[webhooks.subscriptions]]
+  uri = "https://ashhar-rental-products.vercel.app/webhooks/orders/cancelled"
   topics = [ "orders/cancelled" ]
+
+[access_scopes]
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
+scopes = "read_customers,read_orders,read_products,write_app_proxy,write_orders"
+optional_scopes = [ ]
+use_legacy_install_flow = false
+
+[auth]
+redirect_urls = [
+  "https://ashhar-rental-products.vercel.app/auth/callback",
+  "https://ashhar-rental-products.vercel.app/auth/shopify/callback",
+  "https://ashhar-rental-products.vercel.app/api/auth/callback"
+]
 
 [app_proxy]
 url = "https://ashhar-rental-products.vercel.app/apps/rental"
 subpath = "rental"
 prefix = "apps"
 
-[auth]
-redirect_urls = [ "https://ashhar-rental-products.vercel.app/api/auth" ]
-
-[build]
-automatically_update_urls_on_dev = true
+[network_access]
+allowed_navigation_hosts = [ ]
