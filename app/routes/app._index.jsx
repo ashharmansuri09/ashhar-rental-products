@@ -1,7 +1,12 @@
+
 import crypto from "node:crypto";
 import { useLoaderData, useFetcher } from "react-router";
+import Stripe from "stripe";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
 
 function formatDateTime(dateInput) {
   const d = new Date(dateInput);
@@ -12,6 +17,11 @@ function formatDateTime(dateInput) {
     minute: "2-digit",
     hour12: true,
   });
+}
+
+function extractInvoiceUrl(pickupNotes) {
+  if (!pickupNotes || !pickupNotes.includes("Invoice: ")) return null;
+  return pickupNotes.split("Invoice: ")[1]?.trim() || null;
 }
 
 export async function loader({ request }) {
@@ -34,7 +44,10 @@ export async function action({ request }) {
   });
 
   if (!booking || booking.shop !== session.shop) {
-    return Response.json({ success: false, message: "Booking not found." }, { status: 404 });
+    return Response.json(
+      { success: false, message: "Booking not found." },
+      { status: 404 }
+    );
   }
 
   if (intent === "MARK_DAMAGED") {
@@ -63,15 +76,100 @@ export async function action({ request }) {
       lateDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
     }
 
-    const lateFeeAmount = Math.min(booking.depositAmount, lateDays * booking.dailyRate);
-    const refundableAmount = Math.max(0, booking.depositAmount - lateFeeAmount);
+    // Waterfall Calculation: account for any prior deposit deductions (e.g. self-serve extensions)
+    const alreadyDeducted = Number(booking.lateFeeAmount || 0);
+    const depositHeld = Number(booking.depositAmount || 0);
+    const remainingDeposit = Math.max(0, depositHeld - alreadyDeducted);
 
+    const rawLateFee = Number((lateDays * Number(booking.dailyRate || 0)).toFixed(2));
+    const deductedFromDeposit = Math.min(remainingDeposit, rawLateFee);
+    const totalLateFee = Number((alreadyDeducted + deductedFromDeposit).toFixed(2));
+    const refundableAmount = Number(
+      Math.max(0, remainingDeposit - deductedFromDeposit).toFixed(2)
+    );
+    const balanceDue = Number(Math.max(0, rawLateFee - remainingDeposit).toFixed(2));
+
+    let invoiceUrl = null;
     let refundNote =
       lateDays > 0
-        ? `Overdue by ${lateDays} day(s): $${lateFeeAmount.toFixed(2)} deducted from deposit ($0.00 remaining to refund).`
+        ? `Overdue by ${lateDays} day(s) ($${rawLateFee.toFixed(2)}): $${deductedFromDeposit.toFixed(2)} absorbed from deposit.`
         : "No deposit held on order.";
 
-    // Trigger Shopify Admin GraphQL refundCreate only if refundableAmount > 0
+    // Case A: Late fee exceeds remaining deposit -> Create Shopify Draft Order Invoice for balanceDue
+  // Case A: Late fee exceeds remaining deposit -> Try Stripe Auto-Charge first, else Draft Order Invoice
+  let autoCharged = false;
+
+  if (balanceDue > 0) {
+    if (booking.stripeCustomerId && booking.stripePaymentMethodId) {
+      try {
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: Math.round(balanceDue * 100), // dollars to cents
+          currency: "usd",
+          customer: booking.stripeCustomerId,
+          payment_method: booking.stripePaymentMethodId,
+          off_session: true,
+          confirm: true,
+          description: `Overdue Balance Due for ${booking.orderName} (${lateDays}d late)`,
+        });
+
+        if (paymentIntent.status === "succeeded") {
+          autoCharged = true;
+          refundNote += ` Auto-charged $${balanceDue.toFixed(2)} to card on file! (Stripe PI: ${paymentIntent.id})`;
+        }
+      } catch (stripeErr) {
+        console.error("Stripe auto-charge failed, falling back to invoice:", stripeErr.message);
+      }
+    }
+
+    if (!autoCharged) {
+      try {
+        const draftRes = await admin.graphql(
+          `#graphql
+          mutation CreateBalanceDueInvoice($input: DraftOrderInput!) {
+            draftOrderCreate(input: $input) {
+              draftOrder {
+                id
+                invoiceUrl
+              }
+              userErrors {
+                field
+                message
+              }
+            }
+          }`,
+          {
+            variables: {
+              input: {
+                email: booking.customerEmail || undefined,
+                note: `Overdue Balance Due for ${booking.orderName}: ${lateDays} overdue day(s) = $${rawLateFee.toFixed(2)} minus $${deductedFromDeposit.toFixed(2)} remaining deposit.`,
+                tags: ["rental-balance-due", `parent-order-${booking.shopifyOrderId}`],
+                lineItems: [
+                  {
+                    title: `Overdue Rental Balance Due (${booking.productTitle} — ${lateDays}d late)`,
+                    quantity: 1,
+                    originalUnitPrice: balanceDue.toFixed(2),
+                  },
+                ],
+              },
+            },
+          }
+        );
+
+        const draftJson = await draftRes.json();
+        const draftErrors = draftJson?.data?.draftOrderCreate?.userErrors || [];
+        if (draftErrors.length === 0) {
+          invoiceUrl = draftJson?.data?.draftOrderCreate?.draftOrder?.invoiceUrl || null;
+          refundNote += ` Remaining Balance Due: $${balanceDue.toFixed(2)}. Invoice created!`;
+        } else {
+          refundNote += ` Remaining Balance Due: $${balanceDue.toFixed(2)} (Draft Order error: ${draftErrors[0].message}).`;
+        }
+      } catch (err) {
+        console.error("Draft Order Balance Due error:", err);
+        refundNote += ` Remaining Balance Due: $${balanceDue.toFixed(2)} (manual invoice required).`;
+      }
+    }
+  }
+    // Case B: Remaining refundable amount > 0 -> Trigger Shopify Admin GraphQL refundCreate
     if (refundableAmount > 0) {
       try {
         const orderGid = `gid://shopify/Order/${booking.shopifyOrderId}`;
@@ -124,8 +222,8 @@ export async function action({ request }) {
           orderId: orderGid,
           currency: orderData.currencyCode,
           note:
-            lateDays > 0
-              ? `Security deposit refund after deducting ${lateDays} overdue day(s) late fee ($${lateFeeAmount.toFixed(2)})`
+            totalLateFee > 0
+              ? `Security deposit refund after deducting $${totalLateFee.toFixed(2)} total extension/overdue fee(s)`
               : "Full refundable security deposit returned after equipment inspection",
           notify: true,
           transactions: [
@@ -139,8 +237,8 @@ export async function action({ request }) {
           ],
         };
 
-        // Attach deposit line item only when full deposit is refunded (no late fee deduction)
-        if (depositLine && lateDays === 0) {
+        // Attach deposit line item only when full deposit is refunded (no deductions)
+        if (depositLine && totalLateFee === 0) {
           refundInput.refundLineItems = [
             {
               lineItemId: depositLine.id,
@@ -183,8 +281,8 @@ export async function action({ request }) {
         }
 
         refundNote =
-          lateDays > 0
-            ? `Overdue by ${lateDays} day(s): deducted $${lateFeeAmount.toFixed(2)} late fee & refunded remaining $${refundableAmount.toFixed(2)} deposit!`
+          totalLateFee > 0
+            ? `Deducted $${totalLateFee.toFixed(2)} total late/extension fee & refunded remaining $${refundableAmount.toFixed(2)} deposit!`
             : `Refunded full $${refundableAmount.toFixed(2)} deposit to customer!`;
       } catch (err) {
         console.error(
@@ -205,14 +303,21 @@ export async function action({ request }) {
         status: "RETURNED_OK",
         conditionStatus: "RETURNED_OK",
         actualReturnedAt: now,
-        lateFeeAmount,
+        lateFeeAmount: totalLateFee,
         refundedAmount: refundableAmount,
+        pickupNotes:
+          balanceDue > 0
+            ? autoCharged
+              ? `STRIPE_AUTO_CHARGED:$${balanceDue.toFixed(2)}`
+              : `BALANCE_DUE:$${balanceDue.toFixed(2)}${invoiceUrl ? ` | Invoice: ${invoiceUrl}` : ""}`
+            : booking.pickupNotes,
       },
     });
 
     return Response.json({
       success: true,
       message: `Equipment unlocked! ${refundNote}`,
+      invoiceUrl,
     });
   }
 
@@ -228,7 +333,19 @@ export default function RentalDashboard() {
     <s-page heading="Rental & Real-Time Return Inspection Engine">
       {fetcher.data?.message && (
         <s-banner tone={fetcher.data.success ? "success" : "critical"}>
-          <s-text>{fetcher.data.message}</s-text>
+          <s-text>
+            {fetcher.data.message}{" "}
+            {fetcher.data.invoiceUrl && (
+              <a
+                href={fetcher.data.invoiceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ fontWeight: "700", textDecoration: "underline", color: "inherit" }}
+              >
+                Open Balance Invoice →
+              </a>
+            )}
+          </s-text>
         </s-banner>
       )}
 
@@ -265,15 +382,23 @@ export default function RentalDashboard() {
                   const isOverdue =
                     now > endObj && !["RETURNED_OK", "CANCELLED"].includes(b.status);
 
-                  // Live preview of overdue fee before admin clicks check-in
+                  const alreadyDeducted = Number(b.lateFeeAmount || 0);
+                  const remainingDeposit = Math.max(
+                    0,
+                    Number(b.depositAmount || 0) - alreadyDeducted
+                  );
+
+                  // Live waterfall preview of overdue fee before admin clicks check-in
                   const previewLateDays = isOverdue
                     ? Math.ceil((now.getTime() - endObj.getTime()) / (1000 * 60 * 60 * 24))
                     : 0;
-                  const previewLateFee = Math.min(
-                    b.depositAmount,
-                    previewLateDays * b.dailyRate
-                  );
-                  const previewNetRefund = Math.max(0, b.depositAmount - previewLateFee);
+                  const previewRawLateFee = previewLateDays * Number(b.dailyRate || 0);
+                  const previewDeducted = Math.min(remainingDeposit, previewRawLateFee);
+                  const previewNetRefund = Math.max(0, remainingDeposit - previewDeducted);
+                  const previewBalanceDue = Math.max(0, previewRawLateFee - remainingDeposit);
+
+                  const savedInvoiceUrl = extractInvoiceUrl(b.pickupNotes);
+                  const hasBalanceDue = b.pickupNotes?.includes("BALANCE_DUE:");
 
                   return (
                     <tr key={b.id} style={{ borderBottom: "1px solid #f1f2f3" }}>
@@ -287,22 +412,42 @@ export default function RentalDashboard() {
                       </td>
                       <td style={{ padding: "10px" }}>
                         <div>Deposit: ${Number(b.depositAmount).toFixed(2)}</div>
+                        {alreadyDeducted > 0 && b.status !== "RETURNED_OK" && (
+                          <div style={{ fontSize: "11px", color: "#b45309" }}>
+                            Prior Deducted: -${alreadyDeducted.toFixed(2)} (Left: $
+                            {remainingDeposit.toFixed(2)})
+                          </div>
+                        )}
                         {b.status === "RETURNED_OK" ? (
                           <>
                             {Number(b.lateFeeAmount) > 0 && (
                               <div style={{ fontSize: "11px", color: "#c92a2a" }}>
-                                Late Fee Deducted: -${Number(b.lateFeeAmount).toFixed(2)}
+                                Late/Ext Fee Deducted: -${Number(b.lateFeeAmount).toFixed(2)}
                               </div>
                             )}
                             <div style={{ fontSize: "11px", color: "#155724", fontWeight: "600" }}>
                               Refunded: ${Number(b.refundedAmount).toFixed(2)}
                             </div>
+                            {hasBalanceDue && (
+                              <div style={{ fontSize: "11px", color: "#b91c1c", fontWeight: "700" }}>
+                                {b.pickupNotes.split(" | ")[0]}
+                              </div>
+                            )}
                           </>
                         ) : (
                           isOverdue && (
                             <div style={{ fontSize: "11px", color: "#c92a2a" }}>
-                              Overdue ({previewLateDays}d): -${previewLateFee.toFixed(2)} → Net
-                              Refund: ${previewNetRefund.toFixed(2)}
+                              Overdue ({previewLateDays}d): ${previewRawLateFee.toFixed(2)}
+                              {previewBalanceDue > 0 ? (
+                                <div style={{ fontWeight: "700" }}>
+                                  Deposit exhausted! Extra Due: ${previewBalanceDue.toFixed(2)}
+                                </div>
+                              ) : (
+                                <div>
+                                  -${previewDeducted.toFixed(2)} → Net Refund: $
+                                  {previewNetRefund.toFixed(2)}
+                                </div>
+                              )}
                             </div>
                           )
                         )}
@@ -340,7 +485,7 @@ export default function RentalDashboard() {
                               disabled={fetcher.state !== "idle"}
                               style={{
                                 padding: "6px 10px",
-                                background: "#111",
+                                background: previewBalanceDue > 0 ? "#b91c1c" : "#111",
                                 color: "#fff",
                                 border: "none",
                                 borderRadius: "4px",
@@ -349,7 +494,9 @@ export default function RentalDashboard() {
                               }}
                             >
                               {isOverdue
-                                ? `Deduct $${previewLateFee.toFixed(0)} & Refund $${previewNetRefund.toFixed(0)}`
+                                ? previewBalanceDue > 0
+                                  ? `Keep $${remainingDeposit.toFixed(0)} & Invoice $${previewBalanceDue.toFixed(0)}`
+                                  : `Deduct $${previewDeducted.toFixed(0)} & Refund $${previewNetRefund.toFixed(0)}`
                                 : "Mark Returned & Refund"}
                             </button>
                             <button
@@ -371,11 +518,28 @@ export default function RentalDashboard() {
                             </button>
                           </fetcher.Form>
                         ) : (
-                          <span style={{ color: "#6d7175" }}>
-                            {b.actualReturnedAt
-                              ? `Checked in ${formatDateTime(b.actualReturnedAt)}`
-                              : "Closed"}
-                          </span>
+                          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                            <span style={{ color: "#6d7175" }}>
+                              {b.actualReturnedAt
+                                ? `Checked in ${formatDateTime(b.actualReturnedAt)}`
+                                : "Closed"}
+                            </span>
+                            {savedInvoiceUrl && (
+                              <a
+                                href={savedInvoiceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                  fontSize: "11px",
+                                  fontWeight: "600",
+                                  color: "#b91c1c",
+                                  textDecoration: "underline",
+                                }}
+                              >
+                                View Balance Due Invoice →
+                              </a>
+                            )}
+                          </div>
                         )}
                       </td>
                     </tr>

@@ -4,6 +4,9 @@ import { useEffect, useState } from "preact/hooks";
 const APP_API_URL =
   "https://ashhar-rental-products.vercel.app/api/rental/customer-action";
 
+  const SETUP_CARD_URL =
+  "https://ashhar-rental-products.vercel.app/api/rental/setup-card";
+
 export default async () => {
   render(<RentalOrderManager />, document.body);
 };
@@ -16,6 +19,7 @@ function RentalOrderManager() {
   const [confirmPreview, setConfirmPreview] = useState(null);
   const [invoiceUrl, setInvoiceUrl] = useState(null);
   const [feedback, setFeedback] = useState(null);
+  const [setupUrl, setSetupUrl] = useState(null);
 
   const orderId = shopify.order?.value?.id;
 
@@ -51,6 +55,29 @@ function RentalOrderManager() {
       hour: "2-digit",
       minute: "2-digit",
     });
+
+    const handleAuthorizeCard = async () => {
+      setSubmitting(true);
+      setFeedback(null);
+      try {
+        const res = await fetch(SETUP_CARD_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderId }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not start card setup.");
+        setSetupUrl(data.setupUrl);
+        setFeedback({
+          tone: "info",
+          text: "Click 'Open Stripe Card Authorization' below to save your card ($0 charged today).",
+        });
+      } catch (err) {
+        setFeedback({ tone: "critical", text: err.message });
+      } finally {
+        setSubmitting(false);
+      }
+    };
 
   const handlePreview = async () => {
     setSubmitting(true);
@@ -162,7 +189,43 @@ function RentalOrderManager() {
           </s-button>
         )}
 
-        {!isReturned && (
+<s-stack direction="block" gap="base">
+    {booking.stripePaymentMethodId ? (
+      <s-banner tone="success">
+        Card on file authorized for overdue/damage protection.
+      </s-banner>
+    ) : (
+      <s-stack direction="block" gap="tight">
+        <s-button
+          variant="secondary"
+          disabled={submitting}
+          onClick={handleAuthorizeCard}
+        >
+          Authorize Card for Overdue Protection ($0 today)
+        </s-button>
+        {setupUrl && (
+          <s-button variant="primary" href={setupUrl} target="_blank">
+            Open Stripe Card Authorization →
+          </s-button>
+        )}
+      </s-stack>
+    )}
+
+    <s-select
+      label="Extend Active Rental (1 to 5 Days)"
+      value={extraDays}
+      onChange={(e) => {
+        setExtraDays(e.target.value);
+        setConfirmPreview(null);
+      }}
+    >
+      {[1, 2, 3, 4, 5].map((day) => (
+        <s-option key={day} value={String(day)}>
+          Extend by {day} Day{day > 1 ? "s" : ""} (+$
+          {(day * dailyRate).toFixed(2)})
+        </s-option>
+      ))}
+    </s-select>
           <s-stack direction="block" gap="base">
             <s-select
               label="Extend Active Rental (1 to 5 Days)"
