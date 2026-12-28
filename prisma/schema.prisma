@@ -46,10 +46,11 @@ model RentalBooking {
   status           String    @default("CONFIRMED") // CONFIRMED | EXTENDED | PICKUP_SCHEDULED | OVERDUE | RETURNED_OK | CANCELLED
   conditionStatus  String    @default("PENDING_RETURN") // PENDING_RETURN | RETURNED_OK | DAMAGED_HOLD
   actualReturnedAt DateTime?
-  pickupDate       DateTime?
-  pickupNotes      String?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+ pickupNotes           String?
+  stripeCustomerId      String?
+  stripePaymentMethodId String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   @@index([shop, productId, status])
   @@index([shop, shopifyOrderId])

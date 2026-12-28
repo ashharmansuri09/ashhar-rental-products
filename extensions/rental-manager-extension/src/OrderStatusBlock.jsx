@@ -4,7 +4,7 @@ import { useEffect, useState } from "preact/hooks";
 const APP_API_URL =
   "https://ashhar-rental-products.vercel.app/api/rental/customer-action";
 
-  const SETUP_CARD_URL =
+const SETUP_CARD_URL =
   "https://ashhar-rental-products.vercel.app/api/rental/setup-card";
 
 export default async () => {
@@ -56,28 +56,28 @@ function RentalOrderManager() {
       minute: "2-digit",
     });
 
-    const handleAuthorizeCard = async () => {
-      setSubmitting(true);
-      setFeedback(null);
-      try {
-        const res = await fetch(SETUP_CARD_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ orderId }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Could not start card setup.");
-        setSetupUrl(data.setupUrl);
-        setFeedback({
-          tone: "info",
-          text: "Click 'Open Stripe Card Authorization' below to save your card ($0 charged today).",
-        });
-      } catch (err) {
-        setFeedback({ tone: "critical", text: err.message });
-      } finally {
-        setSubmitting(false);
-      }
-    };
+  const handleAuthorizeCard = async () => {
+    setSubmitting(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(SETUP_CARD_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not start card setup.");
+      setSetupUrl(data.setupUrl);
+      setFeedback({
+        tone: "info",
+        text: "Click 'Open Stripe Card Authorization' below to save your card ($0 charged today).",
+      });
+    } catch (err) {
+      setFeedback({ tone: "critical", text: err.message });
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handlePreview = async () => {
     setSubmitting(true);
@@ -94,7 +94,8 @@ function RentalOrderManager() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Unable to calculate extension.");
+      if (!res.ok)
+        throw new Error(data.error || "Unable to calculate extension.");
       setConfirmPreview(data.breakdown);
     } catch (err) {
       setFeedback({ tone: "critical", text: err.message });
@@ -155,8 +156,9 @@ function RentalOrderManager() {
             heading="RETURNED & VERIFIED — Security Deposit Refunded"
           >
             Item passed inspection. Refund issued: $
-            {Number(booking.refundedAmount ?? remainingDeposit).toFixed(2)} (Total
-            deductions: ${Number(booking.lateFeeAmount || 0).toFixed(2)}).
+            {Number(booking.refundedAmount ?? remainingDeposit).toFixed(2)}{" "}
+            (Total deductions: ${Number(booking.lateFeeAmount || 0).toFixed(2)}
+            ).
           </s-banner>
         ) : (
           <s-banner
@@ -173,8 +175,8 @@ function RentalOrderManager() {
         )}
 
         <s-text>
-          <strong>Item:</strong> {booking.productTitle} ({booking.rentalDays} Day
-          {booking.rentalDays > 1 ? "s" : ""})
+          <strong>Item:</strong> {booking.productTitle} ({booking.rentalDays}{" "}
+          Day{booking.rentalDays > 1 ? "s" : ""})
         </s-text>
         <s-text>
           <strong>Rental Window:</strong> {formatDateTime(booking.startDate)} →{" "}
@@ -189,44 +191,29 @@ function RentalOrderManager() {
           </s-button>
         )}
 
-<s-stack direction="block" gap="base">
-    {booking.stripePaymentMethodId ? (
-      <s-banner tone="success">
-        Card on file authorized for overdue/damage protection.
-      </s-banner>
-    ) : (
-      <s-stack direction="block" gap="tight">
-        <s-button
-          variant="secondary"
-          disabled={submitting}
-          onClick={handleAuthorizeCard}
-        >
-          Authorize Card for Overdue Protection ($0 today)
-        </s-button>
-        {setupUrl && (
-          <s-button variant="primary" href={setupUrl} target="_blank">
-            Open Stripe Card Authorization →
-          </s-button>
-        )}
-      </s-stack>
-    )}
-
-    <s-select
-      label="Extend Active Rental (1 to 5 Days)"
-      value={extraDays}
-      onChange={(e) => {
-        setExtraDays(e.target.value);
-        setConfirmPreview(null);
-      }}
-    >
-      {[1, 2, 3, 4, 5].map((day) => (
-        <s-option key={day} value={String(day)}>
-          Extend by {day} Day{day > 1 ? "s" : ""} (+$
-          {(day * dailyRate).toFixed(2)})
-        </s-option>
-      ))}
-    </s-select>
+        {!isReturned && (
           <s-stack direction="block" gap="base">
+            {booking.stripePaymentMethodId ? (
+              <s-banner tone="success">
+                Card on file authorized for overdue/damage protection.
+              </s-banner>
+            ) : (
+              <s-stack direction="block" gap="tight">
+                <s-button
+                  variant="secondary"
+                  disabled={submitting}
+                  onClick={handleAuthorizeCard}
+                >
+                  Authorize Card for Overdue Protection ($0 today)
+                </s-button>
+                {setupUrl && (
+                  <s-button variant="primary" href={setupUrl} target="_blank">
+                    Open Stripe Card Authorization →
+                  </s-button>
+                )}
+              </s-stack>
+            )}
+
             <s-select
               label="Extend Active Rental (1 to 5 Days)"
               value={extraDays}
@@ -280,8 +267,8 @@ function RentalOrderManager() {
                   </s-text>
                   {confirmPreview.isOverdue && (
                     <s-text>
-                      • Overdue Late Fee ({confirmPreview.overdueDays} overdue day
-                      {confirmPreview.overdueDays > 1 ? "s" : ""}): $
+                      • Overdue Late Fee ({confirmPreview.overdueDays} overdue
+                      day{confirmPreview.overdueDays > 1 ? "s" : ""}): $
                       {confirmPreview.overdueFee.toFixed(2)}
                     </s-text>
                   )}
@@ -296,8 +283,8 @@ function RentalOrderManager() {
                     {formatDateTime(confirmPreview.proposedEndIso)}
                   </s-text>
                   <s-text>
-                    • <strong>Security Deposit Impact:</strong> Held Deposit is $
-                    {confirmPreview.remainingDeposit.toFixed(2)}. If deducted
+                    • <strong>Security Deposit Impact:</strong> Held Deposit is
+                    ${confirmPreview.remainingDeposit.toFixed(2)}. If deducted
                     from deposit, ${confirmPreview.totalCharge.toFixed(2)} will
                     be deducted and $
                     {confirmPreview.depositAfterDeduction.toFixed(2)} will
