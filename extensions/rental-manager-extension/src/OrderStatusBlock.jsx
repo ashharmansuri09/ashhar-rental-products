@@ -140,7 +140,11 @@ function RentalOrderManager() {
   }
 
   const isReturned = booking.status === "RETURNED_OK";
-  const isOverdueNow = !isReturned && new Date() > new Date(booking.endDate);
+  const isAwaitingAuth =
+    !isReturned &&
+    (booking.status === "AWAITING_CARD_AUTH" || !booking.stripePaymentMethodId);
+  const isOverdueNow =
+    !isReturned && !isAwaitingAuth && new Date() > new Date(booking.endDate);
   const dailyRate = Number(booking.dailyRate || 0);
   const remainingDeposit = Math.max(
     0,
@@ -159,6 +163,15 @@ function RentalOrderManager() {
             {Number(booking.refundedAmount ?? remainingDeposit).toFixed(2)}{" "}
             (Total deductions: ${Number(booking.lateFeeAmount || 0).toFixed(2)}
             ).
+          </s-banner>
+        ) : isAwaitingAuth ? (
+          <s-banner
+            tone="critical"
+            heading="Action Required: Authorize Card ($0 today) to Release Your Equipment"
+          >
+            Your rental order is confirmed, but dispatch/pickup is LOCKED until
+            you save a valid card on file for overdue/damage protection. No
+            amount will be charged today.
           </s-banner>
         ) : (
           <s-banner
@@ -195,16 +208,16 @@ function RentalOrderManager() {
           <s-stack direction="block" gap="base">
             {booking.stripePaymentMethodId ? (
               <s-banner tone="success">
-                Card on file authorized for overdue/damage protection.
+                Card on file authorized — Equipment cleared for dispatch/pickup.
               </s-banner>
             ) : (
               <s-stack direction="block" gap="tight">
                 <s-button
-                  variant="secondary"
+                  variant="primary"
                   disabled={submitting}
                   onClick={handleAuthorizeCard}
                 >
-                  Authorize Card for Overdue Protection ($0 today)
+                  Authorize Card to Release Equipment ($0 today)
                 </s-button>
                 {setupUrl && (
                   <s-button variant="primary" href={setupUrl} target="_blank">

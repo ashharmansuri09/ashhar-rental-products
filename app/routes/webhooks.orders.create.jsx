@@ -73,7 +73,7 @@ export const action = async ({ request }) => {
               rentalDays,
               dailyRate,
               depositAmount,
-              status: "CONFIRMED",
+              status: "AWAITING_CARD_AUTH", // <-- sirf ye line change karo
               conditionStatus: "PENDING_RETURN",
             },
           });

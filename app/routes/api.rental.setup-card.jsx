@@ -36,12 +36,14 @@ export async function loader({ request }) {
           ? checkoutSession.customer
           : checkoutSession.customer?.id;
 
+      // loader() ke andar callback section mein:
       if (paymentMethodId && customerId) {
         await prisma.rentalBooking.update({
           where: { id: bookingId },
           data: {
             stripeCustomerId: customerId,
             stripePaymentMethodId: paymentMethodId,
+            status: "CONFIRMED", // Gate UNLOCKED: Ready for dispatch/pickup!
           },
         });
       }
@@ -111,13 +113,14 @@ export async function action({ request }) {
     const appUrl = "https://ashhar-rental-products.vercel.app";
 
     // Create $0 Setup Checkout Session for off-session charging
-    const session = await stripe.checkout.sessions.create({
-      mode: "setup",
-      customer: customerId,
-      payment_method_types: ["card"],
-      success_url: `${appUrl}/api/rental/setup-card?session_id={CHECKOUT_SESSION_ID}&bookingId=${booking.id}`,
-      cancel_url: `${appUrl}/api/rental/setup-card?cancelled=1`,
-    });
+// Create $0 Setup Checkout Session for off-session charging
+const session = await stripe.checkout.sessions.create({
+    mode: "setup",
+    customer: customerId,
+    allowed_payment_method_types: ["card"],
+    success_url: `${appUrl}/api/rental/setup-card?session_id={CHECKOUT_SESSION_ID}&bookingId=${booking.id}`,
+    cancel_url: `${appUrl}/api/rental/setup-card?cancelled=1`,
+  });
 
     return Response.json(
       { success: true, setupUrl: session.url },
